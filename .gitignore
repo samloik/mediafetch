@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+# Рабочие данные с cookies и токенами — не в публичный репозиторий.
+*.txt
+*.json
+!requirements*.txt
+*.log

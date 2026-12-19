@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mediafetch"
+version = "0.1.0"
+description = "Общий слой скачивания медиа для проектов: cookies, качество по проектам, загрузка с YouTube"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "yt-dlp>=2026.12.6",
+    "PySocks>=1.7.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+
+[project.scripts]
+mediafetch = "mediafetch.cli:main"
+mf = "mediafetch.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mediafetch"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
