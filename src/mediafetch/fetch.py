@@ -12,13 +12,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .config import Config, load_config
+from .httpproxy import HttpBridge
 from .ladder import (
     SECTION_CLIENTS,
     FetchError,
@@ -75,6 +78,35 @@ class Media:
         data = asdict(self)
         data["path"] = str(self.path)
         return data
+
+
+@contextmanager
+def _http_bridge(cfg: Config):
+    """На время секционной загрузки: ffmpeg ходит в сеть только через HTTP-прокси.
+
+    yt-dlp для участков запускает внешний ffmpeg, а тот SOCKS5 не умеет и молча
+    висит на подключении. Поднимаем мост HttpBridge → SOCKS и отдаём его ffmpeg
+    через http_proxy/https_proxy; опции yt-dlp при этом сохраняют свой proxy.
+    """
+    keys = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")
+    saved = {k: os.environ.get(k) for k in keys}
+    bridge = None
+    try:
+        bridge_url = None
+        if cfg.proxy:
+            bridge = HttpBridge(cfg.proxy)
+            bridge_url = bridge.start()
+            for key in keys:
+                os.environ[key] = bridge_url
+        yield bridge_url
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        if bridge is not None:
+            bridge.stop()
 
 
 def _lock_for(key: str) -> threading.Lock:
@@ -175,54 +207,60 @@ def download(
         opts["download_ranges"] = lambda info, ctx: [{"start_time": start, "end_time": end}]
         opts["force_keyframes_at_cuts"] = False
 
-    plan = client_plan(url, opts, clients)
-    info: dict | None = None
-    last_exc: BaseException | None = None
-    challenged = False
-    current_ladder: str | None = None
-    reasons: list[tuple[str, str]] = []
-    for step in plan:
-        ladder = step["ladder"]
-        if ladder != current_ladder:
-            if ladder == "с cookies":
-                # Заход с cookies — только после бот-чека: «формат недоступен» или обрыв
-                # сети файл cookies не исправит, а каждая попытка стоит секунд.
-                if not challenged:
-                    log.info("Анонимный заход не дал результата (%s) — cookies не помогут",
-                             str(last_exc or "")[:200])
-                    break
-                log.info("Анонимно YouTube отбил запрос — пробую с cookies")
-            challenged = False
-            current_ladder = ladder
-        for leftover in tmp.glob("*"):
-            if leftover.is_file():
-                leftover.unlink(missing_ok=True)
-        if progress is not None:
-            progress(0.0, f"пробую {step['label']}")
-        try:
-            info = ytdlp_extract(url, step["opts"], download=True)
-            break
-        except Exception as exc:  # noqa: BLE001 - идём дальше по лестнице
-            last_exc = exc
-            client = step["client"] or "по умолчанию"
-            log.warning("клиент %s не сработал: %s", step["label"], str(exc)[:200])
-            if is_terminal(exc):
-                raise FetchError(friendly(str(exc)) or str(exc)[:300]) from exc
-            if is_bot_check(exc):
-                challenged = True
-                add_reason(reasons, client, "бот-чек")
-            elif is_format_error(exc):
-                add_reason(reasons, client, "формат недоступен")
-            elif is_refusal(exc):
-                add_reason(reasons, client, short_reason(exc))
-            continue
-    if info is None:
-        if reasons and last_exc is not None:
-            raise Refused(reasons, last_exc)
-        raise FetchError(
-            friendly(str(last_exc or ""))
-            or f"yt-dlp не смог скачать: {str(last_exc or '')[:300]}"
-        )
+    # Секции yt-dlp качает внешним ffmpeg, а он SOCKS5 не умеет: на это время
+    # поднимаем HttpBridge и отдаём его адрес и yt-dlp, и окружению ffmpeg.
+    ctx = _http_bridge(cfg) if section is not None else nullcontext(None)
+    with ctx as bridge_url:
+        if bridge_url:
+            opts["proxy"] = bridge_url
+        plan = client_plan(url, opts, clients)
+        info: dict | None = None
+        last_exc: BaseException | None = None
+        challenged = False
+        current_ladder: str | None = None
+        reasons: list[tuple[str, str]] = []
+        for step in plan:
+            ladder = step["ladder"]
+            if ladder != current_ladder:
+                if ladder == "с cookies":
+                    # Заход с cookies — только после бот-чека: «формат недоступен» или
+                    # обрыв сети файл cookies не исправит, а попытка стоит секунд.
+                    if not challenged:
+                        log.info("Анонимный заход не дал результата (%s) — cookies не помогут",
+                                 str(last_exc or "")[:200])
+                        break
+                    log.info("Анонимно YouTube отбил запрос — пробую с cookies")
+                challenged = False
+                current_ladder = ladder
+            for leftover in tmp.glob("*"):
+                if leftover.is_file():
+                    leftover.unlink(missing_ok=True)
+            if progress is not None:
+                progress(0.0, f"пробую {step['label']}")
+            try:
+                info = ytdlp_extract(url, step["opts"], download=True)
+                break
+            except Exception as exc:  # noqa: BLE001 - идём дальше по лестнице
+                last_exc = exc
+                client = step["client"] or "по умолчанию"
+                log.warning("клиент %s не сработал: %s", step["label"], str(exc)[:200])
+                if is_terminal(exc):
+                    raise FetchError(friendly(str(exc)) or str(exc)[:300]) from exc
+                if is_bot_check(exc):
+                    challenged = True
+                    add_reason(reasons, client, "бот-чек")
+                elif is_format_error(exc):
+                    add_reason(reasons, client, "формат недоступен")
+                elif is_refusal(exc):
+                    add_reason(reasons, client, short_reason(exc))
+                continue
+        if info is None:
+            if reasons and last_exc is not None:
+                raise Refused(reasons, last_exc)
+            raise FetchError(
+                friendly(str(last_exc or ""))
+                or f"yt-dlp не смог скачать: {str(last_exc or '')[:300]}"
+            )
 
     info = _playlist_first(info)
     files = [p for p in tmp.iterdir() if p.is_file() and p.suffix.lower() not in {".part", ".ytdl"}]

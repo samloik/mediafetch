@@ -67,12 +67,31 @@ make setup && make check
 | `src/mediafetch/config.py` | пути, прокси, общие проекты и куда писать качество |
 | `src/mediafetch/cli.py` | CLI: `cookies`, `quality`, `install-timer` |
 
+## Загрузка (v0.2)
+
+- `mediafetch fetch URL [--want video|audio] [--project P] [--start S] [--end S] [--quality N] [--out DIR]`
+  — скачать медиа. Качество берётся из профиля проекта (`quality.json`), `--quality` перекрывает.
+  - `--want audio` → `bestaudio` (для транскрибации/перевода); с `--start/--end` — секциями
+    yt-dlp, при сбое — полная загрузка.
+  - `--want video` → формат под высоту проекта (mp4); с `--start/--end` — сначала быстрое
+    окно (ffmpeg + Range по прямой ссылке CDN), при сбое — секции yt-dlp (360p).
+  - лестница клиентов: анонимные (`visionos`, `web_embedded`, `tv_samsung`, `mweb`,
+    `android_vr`), cookies — только после бот-чека; у клиента две формы: заказанный
+    формат, затем «лучший доступный»; причины отказов собираются по клиентам.
+  - один источник — один замок; полная загрузка при `keep=True` переиспользуется.
+  - `mediafetch metadata URL` — название/длительность/id без скачивания.
+- Секции yt-dlp качает внешним ffmpeg, который SOCKS5 не умеет: на время участка
+  поднимается `HttpBridge` (HTTP CONNECT → SOCKS5 netgate), его адрес получают и
+  `opts.proxy` для yt-dlp, и `http_proxy` для ffmpeg.
+- **Пилот:** `video-transcriber` переведён на `mediafetch.fetch(want="audio")` — своя
+  лестница клиентов удалена, тесты (61) зелёные, живой участок 2–8 с скачался за 6.7 с.
+
 ## Что дальше
 
-- `mediafetch fetch` — общая загрузка (лестница `YT_CLIENTS` + `INNERTUBE_CLIENTS`-фильтр,
-  `remote_components: ejs:github`, классификация bot-check/unavailable, fast-окно через
-  ffmpeg+Range, секции, кэш `streams.json`) и перевод на неё проектов.
+- Перевести `download-video-from-youtube`, `video-translator`, последним — `video-clipper`
+  (preview/кадры остаются там).
 - Общий кэш по video-id и семафор загрузок.
+- Выровнять yt-dlp в venv остальных проектов (translator 2026.10.26, download 2026.10.21).
 
 ## Ограничения
 

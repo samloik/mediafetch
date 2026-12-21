@@ -314,3 +314,27 @@ def test_metadata_returns_empty_on_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(F, "ytdlp_extract",
                         lambda url, opts, download=True: (_ for _ in ()).throw(RuntimeError("x")))
     assert F.metadata(URL, cfg) == {}
+
+
+def test_section_download_runs_under_http_bridge(tmp_path, monkeypatch):
+    """ffmpeg не умеет SOCKS5: секции yt-dlp должны идти под HttpBridge."""
+    import os
+
+    cfg = Config(state_dir=tmp_path / "state", proxy="socks5://127.0.0.1:10808", cookies_path="")
+    seen: dict = {}
+
+    def fake_extract(url, opts, download=True):
+        seen["http_proxy"] = os.environ.get("http_proxy")
+        folder = Path(opts["outtmpl"]).parent
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "5T6l7TDeNsw-test.m4a").write_bytes(b"0" * 4096)
+        return dict(INFO)
+
+    monkeypatch.setattr(F, "ytdlp_extract", fake_extract)
+    monkeypatch.setattr(F, "probe_media", lambda p: {"duration": 6.0, "width": 0, "height": 0})
+    monkeypatch.setenv("http_proxy", "")
+    media = F.download(URL, cfg, out_dir=tmp_path / "out", format=F.AUDIO_FORMAT, kind="audio",
+                       section=(2.0, 8.0))
+    assert seen["http_proxy"] and seen["http_proxy"].startswith("http://127.0.0.1:")
+    assert os.environ.get("http_proxy") == ""  # окружение вернули как было
+    assert media.offset == 2.0
