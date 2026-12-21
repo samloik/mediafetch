@@ -31,6 +31,8 @@ class Config:
     projects_dir: str = DEFAULT_PROJECTS_DIR
     timer_hours: float = 6.0
     probe_timeout: float = 20.0
+    # None — файл cookies в state_dir; "" — без cookies; путь — свой файл.
+    cookies_path: str | None = None
 
     @property
     def config_file(self) -> Path:
@@ -38,7 +40,9 @@ class Config:
 
     @property
     def cookies_file(self) -> Path:
-        return self.state_dir / "youtube_cookies.txt"
+        if self.cookies_path is None:
+            return self.state_dir / "youtube_cookies.txt"
+        return Path(self.cookies_path).expanduser()
 
     @property
     def cookies_backup(self) -> Path:

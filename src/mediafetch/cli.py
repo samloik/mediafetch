@@ -7,6 +7,7 @@ import sys
 
 from . import __version__
 from . import cookies as cookies_mod
+from . import fetch as fetch_mod
 from . import quality as quality_mod
 from . import timer as timer_mod
 from .config import Config, Projects, load_config
@@ -193,6 +194,38 @@ def cmd_install_timer(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fetch(cfg: Config, args: argparse.Namespace) -> int:
+    quality = {"video": args.quality, "audio": False} if args.quality else None
+    try:
+        media = fetch_mod.fetch(
+            args.url, want=args.want, project=args.project, quality=quality,
+            start=args.start, end=args.end, out_dir=args.out, cfg=cfg,
+        )
+    except fetch_mod.FetchError as exc:
+        _err(f"загрузка не удалась: {exc}")
+        return 1
+    size = media.path.stat().st_size / 1048576
+    print(f"файл: {media.path}")
+    print(f"вид: {media.kind} · {media.duration:.1f} с · {size:.1f} МБ"
+          + (f" · {media.width}x{media.height}" if media.height else ""))
+    if media.offset:
+        print(f"начало в исходнике: {media.offset:.2f} с")
+    if media.title:
+        print(f"название: {media.title}")
+    return 0
+
+
+def cmd_metadata(cfg: Config, args: argparse.Namespace) -> int:
+    meta = fetch_mod.metadata(args.url, cfg)
+    if not meta:
+        _err("метаданные недоступны (бот-чек, приватное видео или сеть)")
+        return 1
+    print(f"название: {meta.get('title')}")
+    print(f"длительность: {float(meta.get('duration') or 0):.1f} с")
+    print(f"id: {meta.get('id')}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mediafetch", description=__doc__)
     parser.add_argument(
@@ -230,6 +263,22 @@ def build_parser() -> argparse.ArgumentParser:
     qa = quality_sub.add_parser("apply")
     qa.add_argument("project", nargs="?")
     qa.set_defaults(func=cmd_quality_apply)
+
+    fetch_p = sub.add_parser("fetch", help="скачать медиа по ссылке (аудио, видео, участок)")
+    fetch_p.add_argument("url")
+    fetch_p.add_argument("--want", choices=("video", "audio"), default="video")
+    fetch_p.add_argument("--project", default=None, help="чьё качество взять (quality.json)")
+    fetch_p.add_argument(
+        "--quality", type=int, default=None, help="высота видео, перекрывает профиль"
+    )
+    fetch_p.add_argument("--start", type=float, default=None)
+    fetch_p.add_argument("--end", type=float, default=None)
+    fetch_p.add_argument("--out", default=None)
+    fetch_p.set_defaults(func=cmd_fetch)
+
+    meta_p = sub.add_parser("metadata", help="метаданные ролика без скачивания")
+    meta_p.add_argument("url")
+    meta_p.set_defaults(func=cmd_metadata)
 
     timer_p = sub.add_parser("install-timer", help="user-таймер обновления cookies")
     timer_p.add_argument("--hours", type=float, default=6.0)
