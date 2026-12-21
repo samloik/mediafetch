@@ -338,3 +338,23 @@ def test_section_download_runs_under_http_bridge(tmp_path, monkeypatch):
     assert seen["http_proxy"] and seen["http_proxy"].startswith("http://127.0.0.1:")
     assert os.environ.get("http_proxy") == ""  # окружение вернули как было
     assert media.offset == 2.0
+
+
+def test_transient_403_resumes_on_same_client(cfg, tmp_path, patch_ytdlp, monkeypatch):
+    monkeypatch.setattr(F.time, "sleep", lambda _s: None)
+    err = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+    scenario = Scenario([RuntimeError(err), INFO])
+    patch_ytdlp(scenario)
+    media = F.fetch(URL, want="audio", out_dir=tmp_path / "out", cfg=cfg)
+    assert media.title == "Тест"
+    assert len(scenario.attempts) == 2
+    assert scenario.attempts[0]["client"] == scenario.attempts[1]["client"] == ["visionos"]
+    assert scenario.attempts[0]["format"] == scenario.attempts[1]["format"]
+
+
+def test_bot_check_is_not_retried_on_same_client(cfg, tmp_path, patch_ytdlp):
+    scenario = Scenario([RuntimeError(BOT_CHECK), INFO])
+    patch_ytdlp(scenario)
+    F.fetch(URL, want="audio", out_dir=tmp_path / "out", cfg=cfg)
+    assert len(scenario.attempts) == 2
+    assert scenario.attempts[1]["format"] is None  # следующая форма того же клиента, не повтор

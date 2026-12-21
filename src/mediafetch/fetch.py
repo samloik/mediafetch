@@ -33,6 +33,7 @@ from .ladder import (
     is_format_error,
     is_refusal,
     is_terminal,
+    is_transient,
     is_youtube,
     short_reason,
 )
@@ -54,6 +55,7 @@ SECTION_SHORTFALL = 1.5
 AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio/best"
 SECTION_FORMAT = "b[height<=360]/b[height<=480]/b[height<=720]"
 META_TTL = 300.0
+RESUME_ATTEMPTS = 4
 
 _META_CACHE: dict[str, tuple[float, dict]] = {}
 _DOWNLOADED: dict[str, Media] = {}
@@ -237,10 +239,26 @@ def download(
                     leftover.unlink(missing_ok=True)
             if progress is not None:
                 progress(0.0, f"пробую {step['label']}")
-            try:
-                info = ytdlp_extract(url, step["opts"], download=True)
+            step_exc: BaseException | None = None
+            for attempt in range(1, RESUME_ATTEMPTS + 1):
+                try:
+                    info = ytdlp_extract(url, step["opts"], download=True)
+                    break
+                except Exception as exc:  # noqa: BLE001 - решаем: докачать или дальше
+                    step_exc = exc
+                    if (attempt < RESUME_ATTEMPTS and is_transient(exc) and not is_bot_check(exc)
+                            and not is_format_error(exc) and not is_terminal(exc)):
+                        # Ссылка на CDN живёт ограниченно; новый запрос формата + докачка
+                        # с .part спасают длинные ролики (403 на 80-м проценте).
+                        log.warning("загрузка оборвалась (%s) — докачиваю, попытка %d из %d",
+                                    str(exc)[:120], attempt, RESUME_ATTEMPTS)
+                        time.sleep(1.5 * attempt)
+                        continue
+                    break
+            if info is not None:
                 break
-            except Exception as exc:  # noqa: BLE001 - идём дальше по лестнице
+            if step_exc is not None:
+                exc = step_exc
                 last_exc = exc
                 client = step["client"] or "по умолчанию"
                 log.warning("клиент %s не сработал: %s", step["label"], str(exc)[:200])

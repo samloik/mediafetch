@@ -37,6 +37,13 @@ TERMINAL_SIGNS = (
 )
 
 
+# Обрывы на середине файла — не повод начинать заново: yt-dlp продолжит с .part
+TRANSIENT_HINTS = (
+    "http error 403", "http error 5", "forbidden", "connection reset", "connection aborted",
+    "timed out", "incompleteread", "temporary failure", "ssl",
+)
+
+
 class FetchError(RuntimeError):
     """Загрузка не удалась (с человеческим объяснением)."""
 
@@ -66,6 +73,11 @@ def is_format_error(exc: BaseException | str) -> bool:
 def is_terminal(exc: BaseException | str) -> bool:
     low = str(exc).lower()
     return any(mark in low for mark in TERMINAL_SIGNS)
+
+
+def is_transient(exc: BaseException | str) -> bool:
+    low = str(exc).lower()
+    return any(hint in low for hint in TRANSIENT_HINTS)
 
 
 def is_refusal(exc: BaseException) -> bool:
