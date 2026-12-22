@@ -31,6 +31,9 @@ class Config:
     projects_dir: str = DEFAULT_PROJECTS_DIR
     timer_hours: float = 6.0
     probe_timeout: float = 20.0
+    # Проба перед тревогой: одиночная волна бот-чека не должна будить уведомлением
+    probe_attempts: int = 3
+    probe_retry_pause: float = 30.0
     # None — файл cookies в state_dir; "" — без cookies; путь — свой файл.
     cookies_path: str | None = None
 
@@ -80,6 +83,8 @@ class Config:
             "projects_dir": self.projects_dir,
             "timer_hours": self.timer_hours,
             "probe_timeout": self.probe_timeout,
+            "probe_attempts": self.probe_attempts,
+            "probe_retry_pause": self.probe_retry_pause,
         }
         tmp = self.config_file.with_name(self.config_file.name + ".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -98,7 +103,7 @@ def load_config(state_dir: str | Path | None = None) -> Config:
         for key in (
             "proxy", "probe_url", "shared_dir", "notify_enabled", "notify_token_file",
             "notify_chat_id", "notify_repeat_hours", "projects_dir", "timer_hours",
-            "probe_timeout",
+            "probe_timeout", "probe_attempts", "probe_retry_pause",
         ):
             if key in data:
                 setattr(cfg, key, data[key])

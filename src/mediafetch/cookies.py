@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -21,6 +22,8 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import Config
+
+log = logging.getLogger("mediafetch")
 
 HEADER = (
     "# Netscape HTTP Cookie File\n"
@@ -269,6 +272,33 @@ def run_probe(
     }
 
 
+def run_probe_retries(
+    cfg: Config, cookiefile: Path, probe_func: Callable[..., dict] | None = None
+) -> dict:
+    """Проба с повторами: тревога — только если не прошла ни одна попытка.
+
+    Бот-чек приходит волнами на минуты: одиночный отказ ещё ничего не значит,
+    а лишнее уведомление в чат — значит. Повторы с паузой дают волне пройти.
+    """
+    attempts = max(1, int(cfg.probe_attempts or 1))
+    pause = max(0.0, float(cfg.probe_retry_pause or 0.0))
+    probe: dict = {}
+    attempt = 0
+    for attempt in range(1, attempts + 1):
+        probe = run_probe(cfg, cookiefile, probe_func)
+        if probe["ok"]:
+            break
+        if attempt < attempts:
+            reason = "бот-чек" if probe.get("bot_check") else (probe.get("error") or "")[:120]
+            log.warning(
+                "проба cookies не прошла (%s) — повтор через %.0f с (%d/%d)",
+                reason, pause, attempt, attempts,
+            )
+            time.sleep(pause)
+    probe["attempts"] = attempt
+    return probe
+
+
 # --- обновление, импорт, статус ----------------------------------------------
 
 
@@ -284,7 +314,7 @@ def refresh(cfg: Config, probe_func: Callable[..., dict] | None = None) -> dict:
         with jar.lock():
             shutil.copyfile(jar.path, tmp)
             os.chmod(tmp, 0o600)
-        probe = run_probe(cfg, tmp, probe_func)
+        probe = run_probe_retries(cfg, tmp, probe_func)
         changed = 0
         with jar.lock():
             old = jar.read()

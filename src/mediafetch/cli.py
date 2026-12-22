@@ -110,6 +110,9 @@ def cmd_cookies_tick(cfg: Config, args: argparse.Namespace) -> int:
     print(f"cookies tick: {entry.get('at')} · {'ok' if entry.get('ok') else 'проблема'}")
     if entry.get("problem"):
         print(f"  проблема: {entry['problem']}")
+    probe = entry.get("probe") or {}
+    if probe.get("attempts", 1) > 1:
+        print(f"  проба сошлась с {probe['attempts']}-й попытки")
     if entry.get("notified"):
         print("  уведомление отправлено в Telegram")
     if entry.get("picked"):

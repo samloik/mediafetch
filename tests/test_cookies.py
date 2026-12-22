@@ -199,3 +199,37 @@ def test_tick_saves_status_and_notifies(tmp_path):
     assert entry["ok"] is False and "без входа" in entry["problem"]
     assert sent and "без входа" in sent[0]
     assert saved["stats"]["youtube"] == 3
+
+
+def test_probe_retry_waits_out_a_bot_check_wave(tmp_path):
+    cfg = make_cfg(tmp_path)
+    cfg.probe_retry_pause = 0.0
+    write_jar(cfg)
+    calls: list[int] = []
+
+    def fake_probe(url, cookiefile, proxy, timeout=20.0):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("Sign in to confirm you're not a bot")
+        return {"title": "ok"}
+
+    result = C.refresh(cfg, probe_func=fake_probe)
+    assert result["ok"] is True
+    assert result["probe"]["attempts"] == 2 and len(calls) == 2
+
+
+def test_probe_retry_gives_up_after_configured_attempts(tmp_path):
+    cfg = make_cfg(tmp_path)
+    cfg.probe_retry_pause = 0.0
+    write_jar(cfg)
+    calls: list[int] = []
+
+    def fake_probe(url, cookiefile, proxy, timeout=20.0):
+        calls.append(1)
+        raise RuntimeError("Sign in to confirm you're not a bot")
+
+    result = C.refresh(cfg, probe_func=fake_probe)
+    assert result["ok"] is False
+    assert result["probe"]["bot_check"] is True
+    assert result["probe"]["attempts"] == cfg.probe_attempts == 3
+    assert len(calls) == 3
