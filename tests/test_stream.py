@@ -109,3 +109,16 @@ def test_forget_stream_removes_memory_and_disk(tmp_path, monkeypatch):
     assert S.cached_stream(URL, cfg) == {}
     S.stream_info(URL, cfg)
     assert len(calls) == 2, "после забывания адрес запрашивается заново"
+
+
+def test_dead_video_is_not_retried_on_another_client(tmp_path, monkeypatch):
+    calls = []
+
+    def fail(url, opts, download=False):
+        calls.append(opts.get("extractor_args"))
+        raise RuntimeError("ERROR: [youtube] X: This video is unavailable")
+
+    monkeypatch.setattr(S, "ytdlp_extract", fail)
+    with pytest.raises(FetchError, match="недоступно"):
+        S.stream_info(URL, _cfg(tmp_path))
+    assert len(calls) == 1, "после «недоступно» других клиентов не пробуем"

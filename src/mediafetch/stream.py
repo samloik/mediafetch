@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .config import Config
 from .httpproxy import HttpBridge
-from .ladder import STREAM_CLIENTS, FetchError, is_youtube
+from .ladder import STREAM_CLIENTS, FetchError, friendly, is_terminal, is_youtube
 from .opts import base_opts, ytdlp_extract
 from .probe import first_time, probe_media
 
@@ -137,6 +137,9 @@ def stream_info(url: str, cfg: Config) -> tuple[str, dict]:
                          str(exc)[:110])
                 if "requested format is not available" in str(exc).lower():
                     continue
+                if is_terminal(exc):
+                    # видео нет/приватное: следующие клиенты и форматы не помогут
+                    raise FetchError(friendly(str(exc)) or str(exc)[:300]) from exc
                 break
             if info.get("url"):
                 break
