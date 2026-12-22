@@ -160,6 +160,42 @@ def stream_info(url: str, cfg: Config) -> tuple[str, dict]:
     return stream_url, meta
 
 
+def cached_stream(url: str, cfg: Config | None = None) -> dict:
+    """Метаданные потока из кэша (память, затем диск) — без обращения к сайту."""
+    key = source_key(url)
+    entry = _STREAM_CACHE.get(key)
+    if entry and time.time() - entry[0] < STREAM_TTL:
+        return dict(entry[2])
+    if cfg is not None:
+        disk = _load_disk_stream(key, cfg)
+        if disk is not None:
+            _STREAM_CACHE[key] = (time.time(), disk[0], disk[1])
+            return dict(disk[1])
+    return {}
+
+
+def forget_stream(url: str, cfg: Config | None = None) -> None:
+    """Забыть адрес потока: следующий запрос возьмёт свежий (CDN подвис на старом)."""
+    key = source_key(url)
+    _STREAM_CACHE.pop(key, None)
+    if cfg is None:
+        return
+    path = _streams_file(cfg)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict) or key not in data:
+        return
+    data.pop(key, None)
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:  # кэш — не повод падать
+        log.info("кэш потоков не обновился: %s", exc)
+
+
 def download_window(
     cfg: Config, url: str, start: float, end: float, out_dir: Path
 ) -> tuple[Path, float, dict]:
