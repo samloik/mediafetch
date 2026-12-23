@@ -15,10 +15,11 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from itertools import groupby
 from pathlib import Path
 
-from .explainer import UA, _curl
+from .explainer import UA, _curl, _proxy_args
 from .ladder import FetchError
 
 log = logging.getLogger("mediafetch.hls")
@@ -65,9 +66,57 @@ def _pick(formats: list[dict], height: int) -> tuple[dict | None, dict | None]:
     return (video[-1] if video else None), (audio[0] if audio else None)
 
 
-def _range(path: Path, cfg, uri: str, first: int, last: int, ua: str, ref: str) -> None:
-    _curl(cfg, ["-A", ua, "-H", f"Referer: {ref}", "-r", f"{first}-{last}",
-                uri, "-o", str(path)], 180)
+def _run_curl(args: list[str], cfg, on_bytes, dest: Path, timeout: int = 900) -> None:
+    """curl с опросом растущего файла; ненулевой код — RuntimeError (для повтора)."""
+    cmd = ["curl", "-sS", "--max-time", str(timeout), *_proxy_args(cfg), *args]
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        while proc.poll() is None:
+            on_bytes(dest.stat().st_size if dest.exists() else 0)
+            time.sleep(0.4)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    if proc.returncode != 0:
+        err = (proc.stderr.read() or b"").decode(errors="replace")[:200] if proc.stderr else ""
+        raise RuntimeError(f"curl: {err or proc.returncode}")
+    on_bytes(dest.stat().st_size if dest.exists() else 0)
+
+
+def _range(path: Path, cfg, uri: str, first: int, last: int, ua: str, ref: str,
+           on_bytes=None, attempts: int = 4) -> None:
+    """Скачать диапазон байт с докачкой: длинный Range рвётся (curl 18/56)."""
+    want = last - first + 1
+    path.unlink(missing_ok=True)
+    part = path.with_name(path.name + ".part")
+    for attempt in range(1, attempts + 1):
+        have = path.stat().st_size if path.exists() else 0
+        if have >= want:
+            break
+        part.unlink(missing_ok=True)
+        args = ["-A", ua, "-H", f"Referer: {ref}", "-r", f"{first + have}-{last}",
+                uri, "-o", str(part)]
+        try:
+            if on_bytes is None:
+                _curl(cfg, args, 300)
+            else:
+                _run_curl(args, cfg, lambda n: on_bytes(have + n), part)
+            with open(path, "ab") as out:
+                out.write(part.read_bytes())
+            part.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001 - обрыв прокси/сервера: докачиваем остаток
+            # уже скачанный кусок — верное начало диапазона, сохраняем его
+            if part.exists() and part.stat().st_size:
+                with open(path, "ab") as out:
+                    out.write(part.read_bytes())
+            part.unlink(missing_ok=True)
+            if attempt >= attempts:
+                raise
+            log.warning("HLS: обрыв на %s байте из %s — докачиваю (попытка %d/%d)",
+                        have, want, attempt + 1, attempts)
+            time.sleep(1.0 * attempt)
+    if on_bytes is not None:
+        on_bytes(path.stat().st_size if path.exists() else 0)
 
 
 def _ranges_for(segments: list[dict]) -> list[tuple[str, int, int]]:
@@ -80,18 +129,37 @@ def _ranges_for(segments: list[dict]) -> list[tuple[str, int, int]]:
     return ranges
 
 
-def _stream_file(cfg, init: dict, segments: list[dict], path: Path, ua: str, ref: str) -> None:
-    """init + выбранные сегменты → один fMP4 (по одному Range на каждый файл-ассет)."""
+def _stream_file(cfg, init: dict, segments: list[dict], path: Path, ua: str, ref: str,
+                progress=None, span: tuple[float, float] = (0.02, 0.9), label: str = "") -> None:
+    """init + выбранные сегменты → один fMP4 (по Range на каждый файл-ассет).
+
+    С `progress` отдаёт долю скачанных байт в пределах `span` — человек видит,
+    сколько уже загружено, и может прикинуть, сколько осталось.
+    """
+    ranges = _ranges_for(segments)
+    total = init["len"] + sum(last - first + 1 for _, first, last in ranges)
+    done = [0]
+    lo, hi = span
+
+    def report(size: int) -> None:
+        if progress is None:
+            return
+        fraction = min(1.0, (done[0] + size) / total) if total else 0.0
+        progress(lo + (hi - lo) * fraction,
+                 f"HLS: скачиваю {label} ({total / 1048576:.0f} МБ)")
+
     head = path.with_suffix(".init")
     body = path.with_suffix(".body")
-    _range(head, cfg, init["uri"], init["off"], init["off"] + init["len"] - 1, ua, ref)
+    _range(head, cfg, init["uri"], init["off"], init["off"] + init["len"] - 1, ua, ref, report)
     with open(path, "wb") as out:
         out.write(head.read_bytes())
         head.unlink(missing_ok=True)
-        for uri, first, last in _ranges_for(segments):
-            _range(body, cfg, uri, first, last, ua, ref)
+        done[0] += init["len"]
+        for uri, first, last in ranges:
+            _range(body, cfg, uri, first, last, ua, ref, report)
             out.write(body.read_bytes())
             body.unlink(missing_ok=True)
+            done[0] += last - first + 1
 
 
 def _remux(video: Path | None, audio: Path | None, out: Path) -> None:
@@ -159,16 +227,18 @@ def download_window(cfg, url: str, start: float, end: float, out_dir: Path,
             if t0 is None:
                 t0 = chosen[0]["t"]
             t1 = max(t1, chosen[-1]["t"] + chosen[-1]["dur"])
-            if progress is not None:
-                progress(0.05 if name == "v" else 0.45,
-                         f"HLS: скачиваю {'видео' if name == 'v' else 'звук'} ({size / 1048576:.0f} МБ)")
+            if audio_only or video is None:
+                span = (0.02, 0.85)
+            else:
+                span = (0.02, 0.5) if name == "v" else (0.5, 0.85)
             path = tmpdir / f"{name}.fmp4"
-            _stream_file(cfg, init, chosen, path, ua, ref)
+            _stream_file(cfg, init, chosen, path, ua, ref, progress=progress, span=span,
+                         label="видео" if name == "v" else "звук")
             tracks[name] = path
         if t0 is None:
             raise FetchError("нечего собирать")
         if progress is not None:
-            progress(0.8, "HLS: склеиваю")
+            progress(0.92, "HLS: склеиваю")
         suffix = ".m4a" if audio_only else ".mp4"
         kind_name = f"hls-full-{os.getpid()}" if full else f"window-{int(start)}-{int(end)}-{os.getpid()}"
         out = out_dir / f"{kind_name}{suffix}"

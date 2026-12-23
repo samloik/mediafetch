@@ -64,3 +64,26 @@ def test_ranges_grouped_by_uri() -> None:
         ("https://cdn/a.mp4", 806, 1105),
         ("https://cdn/b.mp4", 0, 699),
     ]
+
+
+def test_range_resumes_after_break(tmp_path, monkeypatch) -> None:
+    calls: list[tuple[int, int]] = []
+
+    def fake_run(args, cfg, on_bytes, dest, timeout=900):
+        first, last = (int(x) for x in args[args.index("-r") + 1].split("-"))
+        calls.append((first, last))
+        size = last - first + 1
+        if len(calls) == 1:
+            # первый заход оборвался на половине — полукачанный кусок должен остаться
+            dest.write_bytes(b"z" * (size // 2))
+            raise RuntimeError("curl: (18) transfer closed with bytes remaining")
+        dest.write_bytes(b"z" * size)
+        on_bytes(size)
+
+    monkeypatch.setattr(H, "_run_curl", fake_run)
+    monkeypatch.setattr(H.time, "sleep", lambda *_: None)
+    path = tmp_path / "body"
+    H._range(path, object(), "https://cdn/x.mp4", 100, 109, "UA", "ref",
+             on_bytes=lambda n: None)
+    assert [first for first, _ in calls] == [100, 105]
+    assert path.stat().st_size == 10
