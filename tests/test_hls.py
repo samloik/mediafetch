@@ -51,3 +51,16 @@ def test_pick_tracks() -> None:
     assert audio["format_id"] == "a"
     small, _ = H._pick(formats, 480)
     assert small is not None and small["format_id"] == "360"
+
+
+def test_ranges_grouped_by_uri() -> None:
+    segs = [
+        {"t": 0.0, "dur": 4.0, "len": 100, "off": 806, "uri": "https://cdn/a.mp4"},
+        {"t": 4.0, "dur": 4.0, "len": 200, "off": 906, "uri": "https://cdn/a.mp4"},
+        {"t": 8.0, "dur": 4.0, "len": 300, "off": 0, "uri": "https://cdn/b.mp4"},
+        {"t": 12.0, "dur": 4.0, "len": 400, "off": 300, "uri": "https://cdn/b.mp4"},
+    ]
+    assert H._ranges_for(segs) == [
+        ("https://cdn/a.mp4", 806, 1105),
+        ("https://cdn/b.mp4", 0, 699),
+    ]

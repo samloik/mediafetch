@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import tempfile
+from itertools import groupby
 from pathlib import Path
 
 from .explainer import UA, _curl
@@ -69,18 +70,28 @@ def _range(path: Path, cfg, uri: str, first: int, last: int, ua: str, ref: str) 
                 uri, "-o", str(path)], 180)
 
 
+def _ranges_for(segments: list[dict]) -> list[tuple[str, int, int]]:
+    """Диапазоны байт по файлам: у kinescope длинный ролик нарезан на несколько
+    ассетов, у каждого свой URI и смещения с нуля (720p — 6 частей, 1080p — 11)."""
+    ranges: list[tuple[str, int, int]] = []
+    for uri, group in groupby(segments, key=lambda seg: seg["uri"]):
+        chunk = list(group)
+        ranges.append((uri, chunk[0]["off"], chunk[-1]["off"] + chunk[-1]["len"] - 1))
+    return ranges
+
+
 def _stream_file(cfg, init: dict, segments: list[dict], path: Path, ua: str, ref: str) -> None:
-    """init + выбранные сегменты → один fMP4 (байты идут подряд, одним Range)."""
-    first, last = segments[0], segments[-1]
+    """init + выбранные сегменты → один fMP4 (по одному Range на каждый файл-ассет)."""
     head = path.with_suffix(".init")
     body = path.with_suffix(".body")
     _range(head, cfg, init["uri"], init["off"], init["off"] + init["len"] - 1, ua, ref)
-    _range(body, cfg, first["uri"], first["off"], last["off"] + last["len"] - 1, ua, ref)
     with open(path, "wb") as out:
         out.write(head.read_bytes())
-        out.write(body.read_bytes())
-    head.unlink(missing_ok=True)
-    body.unlink(missing_ok=True)
+        head.unlink(missing_ok=True)
+        for uri, first, last in _ranges_for(segments):
+            _range(body, cfg, uri, first, last, ua, ref)
+            out.write(body.read_bytes())
+            body.unlink(missing_ok=True)
 
 
 def _remux(video: Path | None, audio: Path | None, out: Path) -> None:
@@ -142,7 +153,7 @@ def download_window(cfg, url: str, start: float, end: float, out_dir: Path,
                 s for s in segments if s["t"] + s["dur"] > start and s["t"] < end]
             if not chosen:
                 raise FetchError("в HLS-плейлисте нет сегментов на этот отрезок")
-            size = chosen[-1]["off"] + chosen[-1]["len"] - chosen[0]["off"]
+            size = init["len"] + sum(last - first + 1 for _, first, last in _ranges_for(chosen))
             if size > max_bytes:
                 raise FetchError(f"HLS-кусок слишком большой ({size / 1048576:.0f} МБ)")
             if t0 is None:
