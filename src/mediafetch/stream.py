@@ -24,6 +24,15 @@ from .probe import first_time, probe_media
 log = logging.getLogger("mediafetch.stream")
 
 STREAM_FORMAT = "bv*[height<=480]/b[height<=480]/bv*/b"
+# Сайты, где видео есть только HLS-плейлистом (m3u8) и без общей дорожки.
+# Окно ffmpeg+copy по такому потоку режет по сегментам и теряет звук, поэтому
+# участки берём секциями yt-dlp с явным bv*+ba.
+HLS_ONLY_HOSTS = ("kinescope.io", "kinescopecdn.net")
+
+
+def is_hls_only(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in HLS_ONLY_HOSTS)
 STREAM_TTL = 600.0
 WINDOW_PAD = 6.0  # запас перед началом: первый кадр должен быть ключевым
 WINDOW_TAIL = 2.0

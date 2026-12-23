@@ -91,6 +91,9 @@ def format_selector(profile: dict) -> str:
         return "bestaudio/best"
     return (
         f"bv*[height<={video}][ext=mp4]+ba[ext=m4a]/"
+        # HLS-источники (kinescope и т. п.): звук в mp4, а не m4a — без этого
+        # yt-dlp возьмёт видео без звука (b = лучший одиночный формат)
+        f"bv*[height<={video}]+ba/"
         f"b[height<={video}][ext=mp4]/b[height<={video}]/b"
     )
 

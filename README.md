@@ -80,6 +80,12 @@ make setup && make check
     формат, затем «лучший доступный»; причины отказов собираются по клиентам.
   - один источник — один замок; полная загрузка при `keep=True` переиспользуется.
   - `mediafetch metadata URL` — название/длительность/id без скачивания.
+  - `kinescope.io/<id>` (и подобные HLS-хостинги): видео и звук — отдельные m3u8, все сегменты
+    куски одного fMP4 по `EXT-X-BYTERANGE`; `ffmpeg -ss` и `yt-dlp --download-sections` на
+    смещении > 0 дают пустой файл. `hls.py` собирает окно сам: init + байтовые диапазоны
+    нужных сегментов (одним Range на дорожку), затем склейка ffmpeg; `is_hls_only()` в
+    `stream.py` включает этот путь, полная загрузка идёт через `format_selector` с запасным
+    `bv*+ba` (звук в mp4, а не m4a).
   - `gitdiagram.com/<user>/<repo>/video`: у yt-dlp нет экстрактора — страница рисует
     видео в браузере. `explainer.py` сам просит сервер собрать MP4 (`POST /api/video/render`,
     SSE-прогресс), затем качает `GET /api/video/file?...&format=landscape&v=<createdAt>`

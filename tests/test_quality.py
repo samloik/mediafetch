@@ -39,7 +39,10 @@ def test_set_profile_parses_values_and_persists(tmp_path):
 
 def test_format_selector():
     assert Q.format_selector({"video": 1080, "audio": False}).startswith("bv*[height<=1080]")
-    assert Q.format_selector({"video": 1080, "audio": False}).count("height<=1080") == 3
+    selector = Q.format_selector({"video": 1080, "audio": False})
+    assert selector.count("height<=1080") == 4
+    # HLS-источники (kinescope): звук лежит в mp4, а не в m4a — нужен запасной bv*+ba
+    assert "bv*[height<=1080]+ba/" in selector
     assert Q.format_selector({"video": 0, "audio": True}) == "bestaudio/best"
 
 

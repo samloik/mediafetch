@@ -122,3 +122,9 @@ def test_dead_video_is_not_retried_on_another_client(tmp_path, monkeypatch):
     with pytest.raises(FetchError, match="недоступно"):
         S.stream_info(URL, _cfg(tmp_path))
     assert len(calls) == 1, "после «недоступно» других клиентов не пробуем"
+
+
+def test_is_hls_only() -> None:
+    assert S.is_hls_only("https://kinescope.io/6EJj6i26JkuXou2Wz6e1p1")
+    assert S.is_hls_only("https://edge-msk-1.kinescopecdn.net/x/master.m3u8")
+    assert not S.is_hls_only("https://www.youtube.com/watch?v=abcdefghijk")

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .config import Config, load_config
 from .explainer import fetch_gitdiagram, is_gitdiagram, parse_gitdiagram, video_info
+from .hls import download_window as hls_window
 from .httpproxy import HttpBridge
 from .ladder import (
     SECTION_CLIENTS,
@@ -44,6 +45,7 @@ from .quality import format_selector, load_quality
 from .stream import (
     MAX_WINDOW_SECONDS,
     download_window,
+    is_hls_only,
     is_url,
     source_key,
     video_id_from_url,
@@ -55,6 +57,9 @@ SECTION_MAX_HEIGHT = 360
 SECTION_SHORTFALL = 1.5
 AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio/best"
 SECTION_FORMAT = "b[height<=360]/b[height<=480]/b[height<=720]"
+# для HLS-источников без общей дорожки: только видео+аудио по отдельности
+HLS_SECTION_FORMAT = ("bv*[height<=360]+ba/b[height<=360]/"
+                      "bv*[height<=480]+ba/b[height<=480]")
 META_TTL = 300.0
 RESUME_ATTEMPTS = 4
 
@@ -390,10 +395,15 @@ def fetch(
             if cached.path.is_file() and cached.kind == kind:
                 return cached
 
+        hls = is_hls_only(url)
         if section is not None and kind == "video":
             if section[1] - section[0] <= MAX_WINDOW_SECONDS:
                 try:
-                    path, offset, meta = download_window(cfg, url, section[0], section[1], out)
+                    if hls:
+                        path, offset, meta = hls_window(cfg, url, section[0], section[1], out,
+                                                        height=SECTION_MAX_HEIGHT)
+                    else:
+                        path, offset, meta = download_window(cfg, url, section[0], section[1], out)
                     return Media(
                         path=path,
                         kind="section",
@@ -408,10 +418,27 @@ def fetch(
                 except Exception as exc:  # noqa: BLE001 - откат на секции yt-dlp
                     log.warning("быстрое окно не удалось (%s) — качаю секцией через yt-dlp", exc)
             media = download(
-                url, cfg, out_dir=out, format=SECTION_FORMAT, kind="section",
-                section=section, clients=SECTION_CLIENTS, progress=progress,
+                url, cfg, out_dir=out,
+                format=HLS_SECTION_FORMAT if hls else SECTION_FORMAT, kind="section",
+                section=section, clients=None if hls else SECTION_CLIENTS, progress=progress,
             )
         elif section is not None:
+            if hls and kind == "audio":
+                # HLS-звук: секции yt-dlp на смещении > 0 пустые, берём окно
+                try:
+                    path, offset, meta = hls_window(cfg, url, section[0], section[1], out,
+                                                    audio_only=True)
+                    return Media(
+                        path=path,
+                        kind="audio",
+                        title=str(meta.get("title") or ""),
+                        video_id=video_id_from_url(url) or "",
+                        url=url,
+                        duration=float(meta.get("duration") or 0.0),
+                        offset=float(offset),
+                    )
+                except Exception as exc:  # noqa: BLE001 - откат на секции yt-dlp
+                    log.warning("HLS-окно звука не удалось (%s) — качаю секцией", exc)
             try:
                 media = download(
                     url, cfg, out_dir=out, format=format_string, kind=kind,
