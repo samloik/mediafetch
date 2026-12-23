@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .config import Config, load_config
+from .explainer import fetch_gitdiagram, is_gitdiagram, parse_gitdiagram, video_info
 from .httpproxy import HttpBridge
 from .ladder import (
     SECTION_CLIENTS,
@@ -135,6 +136,11 @@ def metadata(url: str, cfg: Config, ttl: float = META_TTL) -> dict:
     cached = _META_CACHE.get(url)
     if cached and time.time() - cached[0] < ttl:
         return cached[1]
+    if is_gitdiagram(url):
+        meta = _gitdiagram_meta(url, cfg)
+        if meta:
+            _META_CACHE[url] = (time.time(), meta)
+        return meta
     opts = base_opts(cfg, height=360, skip_download=True)
     try:
         if is_youtube(url):
@@ -147,6 +153,27 @@ def metadata(url: str, cfg: Config, ttl: float = META_TTL) -> dict:
     if meta.get("duration"):
         _META_CACHE[url] = (time.time(), meta)
     return meta
+
+
+def _gitdiagram_meta(url: str, cfg: Config) -> dict:
+    """Заголовок и длительность объяснялки GitDiagram из /api/video."""
+    parsed = parse_gitdiagram(url)
+    if parsed is None:
+        return {}
+    try:
+        video = video_info(cfg, *parsed)
+    except Exception as exc:  # noqa: BLE001 - метаданные best-effort
+        log.info("GitDiagram: метаданные недоступны (%s): %s", url, str(exc)[:120])
+        return {}
+    plan = video.get("plan") or {}
+    timing = video.get("timing") or {}
+    return {
+        "id": f"{parsed[0]}/{parsed[1]}",
+        "title": plan.get("title") or f"{parsed[0]}/{parsed[1]}",
+        "duration": timing.get("DURATION"),
+        "webpage_url": url,
+        "uploader": parsed[0],
+    }
 
 
 def _extract_with_clients(url: str, opts: dict, clients: tuple[str, ...] | None = None) -> dict:
@@ -351,6 +378,11 @@ def fetch(
     section = (float(start), float(end)) if start is not None and end is not None else None
     if section is not None and section[1] <= section[0]:
         raise FetchError("конец участка раньше начала")
+
+    if is_gitdiagram(url):
+        # у yt-dlp нет экстрактора: сайт отдаёт MP4 только по запросу рендера
+        return fetch_gitdiagram(url, cfg, out_dir=out, want=want, section=section,
+                                progress=progress)
 
     with _lock_for(source_key(url)):
         if section is None and keep and url in _DOWNLOADED:

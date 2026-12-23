@@ -80,6 +80,11 @@ make setup && make check
     формат, затем «лучший доступный»; причины отказов собираются по клиентам.
   - один источник — один замок; полная загрузка при `keep=True` переиспользуется.
   - `mediafetch metadata URL` — название/длительность/id без скачивания.
+  - `gitdiagram.com/<user>/<repo>/video`: у yt-dlp нет экстрактора — страница рисует
+    видео в браузере. `explainer.py` сам просит сервер собрать MP4 (`POST /api/video/render`,
+    SSE-прогресс), затем качает `GET /api/video/file?...&format=landscape&v=<createdAt>`
+    (редирект на R2); `--start/--end` режется ffmpeg с перекодировкой, `--want audio` даёт m4a.
+    Нужен `curl` в PATH (через него и SSE, и SOCKS5).
 - Секции yt-dlp качает внешним ffmpeg, который SOCKS5 не умеет: на время участка
   поднимается `HttpBridge` (HTTP CONNECT → SOCKS5 netgate), его адрес получают и
   `opts.proxy` для yt-dlp, и `http_proxy` для ffmpeg.
