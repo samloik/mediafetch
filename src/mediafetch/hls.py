@@ -102,8 +102,13 @@ def _remux(video: Path | None, audio: Path | None, out: Path) -> None:
 
 
 def download_window(cfg, url: str, start: float, end: float, out_dir: Path,
-                    *, height: int = 360, audio_only: bool = False):
-    """Окно [start, end] HLS-потока: (path, offset, meta) как у stream.download_window."""
+                    *, height: int = 360, audio_only: bool = False, full: bool = False,
+                    progress=None, max_bytes: int = MAX_BYTES):
+    """Окно [start, end] HLS-потока: (path, offset, meta) как у stream.download_window.
+
+    `full=True` — весь ролик (все сегменты) одним Range на дорожку: yt-dlp качал бы
+    HLS по фрагментам (сотни запросов), это в разы дольше.
+    """
     from .opts import base_opts, ytdlp_extract
     from .probe import probe_media
 
@@ -133,30 +138,41 @@ def download_window(cfg, url: str, start: float, end: float, out_dir: Path,
             init, segments = parse_playlist(playlist)
             if not segments or init is None:
                 raise FetchError("HLS-плейлист без байтовых диапазонов — окно не собрать")
-            chosen = [s for s in segments if s["t"] + s["dur"] > start and s["t"] < end]
+            chosen = segments if full else [
+                s for s in segments if s["t"] + s["dur"] > start and s["t"] < end]
             if not chosen:
                 raise FetchError("в HLS-плейлисте нет сегментов на этот отрезок")
             size = chosen[-1]["off"] + chosen[-1]["len"] - chosen[0]["off"]
-            if size > MAX_BYTES:
-                raise FetchError(f"окно HLS слишком большое ({size / 1048576:.0f} МБ)")
+            if size > max_bytes:
+                raise FetchError(f"HLS-кусок слишком большой ({size / 1048576:.0f} МБ)")
             if t0 is None:
                 t0 = chosen[0]["t"]
             t1 = max(t1, chosen[-1]["t"] + chosen[-1]["dur"])
+            if progress is not None:
+                progress(0.05 if name == "v" else 0.45,
+                         f"HLS: скачиваю {'видео' if name == 'v' else 'звук'} ({size / 1048576:.0f} МБ)")
             path = tmpdir / f"{name}.fmp4"
             _stream_file(cfg, init, chosen, path, ua, ref)
             tracks[name] = path
         if t0 is None:
             raise FetchError("нечего собирать")
+        if progress is not None:
+            progress(0.8, "HLS: склеиваю")
         suffix = ".m4a" if audio_only else ".mp4"
-        out = out_dir / f"window-{int(start)}-{int(end)}-{os.getpid()}{suffix}"
+        kind_name = f"hls-full-{os.getpid()}" if full else f"window-{int(start)}-{int(end)}-{os.getpid()}"
+        out = out_dir / f"{kind_name}{suffix}"
         _remux(tracks.get("v"), tracks.get("a"), out)
 
     probe = probe_media(out)
     duration = float(probe.get("duration") or 0.0)
-    log.info("HLS-окно %s–%s: %s, %.1f с", int(start), int(end), out.name, duration)
+    log.info("HLS-%s %s–%s: %s, %.1f с", "полное" if full else "окно", int(start), int(end),
+             out.name, duration)
+    if progress is not None:
+        progress(1.0, "скачано")
     return out, float(t0), {
         "title": str(info.get("title") or ""),
         "duration": duration,
+        "video_id": str(info.get("id") or ""),
         "width": int(probe.get("width") or 0),
         "height": int(probe.get("height") or 0),
         "user_agent": ua,

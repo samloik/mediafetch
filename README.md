@@ -85,7 +85,9 @@ make setup && make check
     смещении > 0 дают пустой файл. `hls.py` собирает окно сам: init + байтовые диапазоны
     нужных сегментов (одним Range на дорожку), затем склейка ffmpeg; `is_hls_only()` в
     `stream.py` включает этот путь, полная загрузка идёт через `format_selector` с запасным
-    `bv*+ba` (звук в mp4, а не m4a).
+    `bv*+ba` (звук в mp4, а не m4a). Полный ролик тоже идёт одним Range на дорожку
+    (`full=True`): 33-минутный аудио 48 МБ — 16 с, видео 360p — 27 с (yt-dlp по
+    фрагментам на этом же файле не укладывался в 10 минут).
   - `gitdiagram.com/<user>/<repo>/video`: у yt-dlp нет экстрактора — страница рисует
     видео в браузере. `explainer.py` сам просит сервер собрать MP4 (`POST /api/video/render`,
     SSE-прогресс), затем качает `GET /api/video/file?...&format=landscape&v=<createdAt>`

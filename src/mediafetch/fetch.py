@@ -396,6 +396,27 @@ def fetch(
                 return cached
 
         hls = is_hls_only(url)
+        if hls and section is None:
+            # полный ролик HLS: один Range на дорожку вместо сотен запросов yt-dlp
+            try:
+                path, _offset, meta = hls_window(
+                    cfg, url, 0.0, 0.0, out,
+                    height=max(1, int(profile.get("video") or 720)),
+                    audio_only=kind == "audio", full=True, progress=progress,
+                    max_bytes=2 * 1024 ** 3,
+                )
+                return Media(
+                    path=path,
+                    kind=kind,
+                    title=str(meta.get("title") or ""),
+                    video_id=str(meta.get("video_id") or video_id_from_url(url) or ""),
+                    url=url,
+                    duration=float(meta.get("duration") or 0.0),
+                    width=int(meta.get("width") or 0),
+                    height=int(meta.get("height") or 0),
+                )
+            except Exception as exc:  # noqa: BLE001 - откат на yt-dlp
+                log.warning("HLS-полная загрузка не удалась (%s) — качаю через yt-dlp", exc)
         if section is not None and kind == "video":
             if section[1] - section[0] <= MAX_WINDOW_SECONDS:
                 try:
